@@ -31,10 +31,10 @@ def person_list(request):
     people = people.order_by("last_name", "first_name", "login")
     for term in query.split():
         people = people.filter(
-            Q(first_name__icontains=term)
-            | Q(middle_name__icontains=term)
-            | Q(last_name__icontains=term)
-            | Q(login__icontains=term)
+            Q(first_name__unaccent__icontains=term)
+            | Q(middle_name__unaccent__icontains=term)
+            | Q(last_name__unaccent__icontains=term)
+            | Q(login__unaccent__icontains=term)
         )
 
     page = Paginator(people, 50).get_page(request.GET.get("page"))
