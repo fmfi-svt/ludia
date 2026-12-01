@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 import requests
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
 from ludia.contacts.imports import candle, cit, fmfi, vupch
@@ -20,6 +20,7 @@ from ludia.contacts.models import (
     Source,
     Workplace,
 )
+from ludia.contacts.rendering import normalize_room
 
 DATA = Path(__file__).with_name("test_data")
 
@@ -220,7 +221,7 @@ class FMFIImportTests(ImportTestCase):
         self.assertEqual(Contact.objects.count(), 4)
         self.assertEqual(Person.objects.count(), 1)
         self.assertEqual(
-            Contact.objects.get(contact_type__identifier="room").value, "A - 123"
+            Contact.objects.get(contact_type__identifier="room").value, "A 123"
         )
         self.assertEqual(
             Contact.objects.get(contact_type__identifier="phone").value, "1234"
@@ -289,7 +290,7 @@ class FMFIImportTests(ImportTestCase):
         horak = Person.objects.get(login="horak")
         self.assertEqual(
             {contact.value for contact in horak.contact_set.all()},
-            {"5678", "horak@example.test", "B - 456"},
+            {"5678", "horak@example.test", "B 456"},
         )
         self.assertFalse(Person.objects.get(login="kral").contact_set.exists())
 
@@ -433,3 +434,19 @@ class VUPCHImportTests(ImportTestCase):
         vupch.import_vupch()
         self.assertEqual(Publication.objects.count(), 2)
         self.assertEqual(get.call_count, 4)
+
+
+class NormalizeRoomTests(SimpleTestCase):
+    def test_normalize_room(self):
+        cases = {
+            "F1-123": "F1 123",
+            "F2 - 123": "F2 123",
+            "M-X": "M X",
+            "M 123": "M 123",
+            "F1 -123": "F1 -123",
+            "F1 - -123": "F1 -123",
+            "F1--123": "F1 -123",
+        }
+        for value, expected in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(normalize_room(value), expected)

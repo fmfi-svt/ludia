@@ -181,7 +181,7 @@ def import_contacts(rows: Iterable[Row]) -> None:
             ("phone", (row["klapka"] or "").strip()),
             ("phone", direct_phone),
             ("email", (row["email"] or "").strip()),
-            ("room", f"{pavilion} - {room_number}" if pavilion and room_number else ""),
+            ("room", f"{pavilion} {room_number}" if pavilion and room_number else ""),
             ("website", (row["web"] or "").strip()),
         ]
         for identifier, value in values:

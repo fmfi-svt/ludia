@@ -37,8 +37,22 @@ def render_text(value: str) -> SafeString:
     return escape(value)
 
 
+ROOM_PATTERN = re.compile(r"([^\s-]+)(?:\s*-\s+|-|\s+)(\S.*)")
+
+
+def normalize_room(value: str) -> str:
+    """Normalize "<pavilion> <room>" separators, e.g. "F1-123" or "F1 - 123" to "F1 123".
+
+    A dash attached to the room number (e.g. "F1 -123", "F1--123") is kept as part of it.
+    """
+    value = value.strip()
+    if match := ROOM_PATTERN.fullmatch(value):
+        return f"{match[1]} {match[2]}"
+    return value
+
+
 def render_room(value: str) -> SafeString:
-    return render_text(re.sub(r"\s*-\s*", " - ", value))
+    return render_text(normalize_room(value))
 
 
 def render_email(value: str) -> SafeString:
