@@ -1,4 +1,5 @@
-log,pavil,miestn,klapka,email,web
-novak,A,123,1234,jana@example.test,https://example.test/jana
-unknown,B,456,5678,unknown@example.test,
-,,,,,
+log,ATitul,TitulP,Meno,Priezv,TitulZ,kated,PZ_naz,dce,funkc,pavil,miestn,klapka,pr_lin,email,web
+novak,,Ing.,Janka,Nováková-FMFI,,KAI,učitelia,D,,A,123,1234,,jana@example.test,https://example.test/jana
+horak,doc.,RNDr.,Peter,Horák,PhD.,KAI,učitelia,E,,B,456,5678,,horak@example.test,
+kral,prof.,,Ján,Kráľ,DrSc.,AKUK,učitelia,D,Emeritný profesor,,,,,,
+,,,Bez,Loginu,,KAI,učitelia,D,,C,789,9999,,nologin@example.test,

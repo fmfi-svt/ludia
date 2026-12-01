@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 import requests
 from django.test import TestCase
+from django.urls import reverse
 
 from ludia.contacts.imports import candle, cit, fmfi, vupch
 from ludia.contacts.models import (
@@ -130,6 +131,45 @@ class CITImportTests(ImportTestCase):
         self.assertFalse(Contact.objects.filter(source__identifier="cit").exists())
         self.assertTrue(Contact.objects.filter(pk=other_contact.pk).exists())
 
+    def test_cit_relation_cleanup_keeps_fmfi_relations(self):
+        self.import_all()
+        fmfi_relation = Relation.objects.create(
+            person=self.person, workplace=Workplace.objects.get(cit_id=507)
+        )
+        self.change_export("relations", lambda data: data.clear())
+        cit.import_relations(self.store)
+        self.assertEqual(list(Relation.objects.all()), [fmfi_relation])
+
+    def test_fmfi_only_person_is_taken_over_by_cit(self):
+        cit.import_workplaces(self.store)
+        fmfi_person = Person.objects.create(login="horak", last_name="FMFI")
+        Relation.objects.create(
+            person=fmfi_person, workplace=Workplace.objects.get(cit_id=507)
+        )
+        self.change_export(
+            "users",
+            lambda data: data.update(
+                {
+                    "102": {
+                        "id": 102,
+                        "uoc": "1002",
+                        "login": "horak",
+                        "first_name": "Peter",
+                        "middle_name": None,
+                        "last_name": "Horák",
+                        "title_before": "",
+                        "title_after": "",
+                    }
+                }
+            ),
+        )
+        cit.import_people(self.store)
+        fmfi_person.refresh_from_db()
+        self.assertEqual(fmfi_person.university_id, 1002)
+        self.assertEqual(fmfi_person.last_name, "Horák")
+        self.assertEqual(Person.objects.count(), 2)
+        self.assertFalse(Relation.objects.filter(person=fmfi_person).exists())
+
     def test_unknown_contact_type_and_unmapped_person_are_skipped(self):
         self.change_export(
             "contacts",
@@ -144,13 +184,39 @@ class CITImportTests(ImportTestCase):
 
 
 class FMFIImportTests(ImportTestCase):
-    def import_fixture(self):
-        with (DATA / "fmfi.csv").open() as reader:
-            fmfi.import_contacts(reader)
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.faculty = Workplace.objects.create(
+            cit_id=cit.FMFI_CIT_ID, name_sk="Fakulta"
+        )
+        cls.department = Workplace.objects.create(
+            cit_id=fmfi.DEPARTMENT_CIT_IDS["KAI"],
+            parent=cls.faculty,
+            name_sk="Katedra aplikovanej informatiky",
+        )
 
-    def test_import_is_repeatable_and_skips_unknown_people(self):
-        self.import_fixture()
-        self.import_fixture()
+    def read_fixture(self):
+        with (DATA / "fmfi.csv").open(encoding="utf-8") as reader:
+            return fmfi.read_rows(reader)
+
+    def import_contacts_fixture(self):
+        fmfi.import_contacts(self.read_fixture())
+
+    def import_fixture(self, rows=None):
+        if rows is None:
+            rows = self.read_fixture()
+        fmfi.import_people(rows)
+        fmfi.import_relations(rows)
+        fmfi.import_contacts(rows)
+
+    def test_read_rows_strips_values_and_skips_rows_without_login(self):
+        rows = self.read_fixture()
+        self.assertEqual([row["log"] for row in rows], ["novak", "horak", "kral"])
+
+    def test_contacts_import_is_repeatable_and_skips_unknown_people(self):
+        self.import_contacts_fixture()
+        self.import_contacts_fixture()
         self.assertEqual(Contact.objects.count(), 4)
         self.assertEqual(Person.objects.count(), 1)
         self.assertEqual(
@@ -163,9 +229,97 @@ class FMFIImportTests(ImportTestCase):
     def test_stale_contacts_are_removed_without_affecting_other_sources(self):
         stale = self.stale_contact("fmfi")
         other = self.stale_contact("cit")
-        self.import_fixture()
+        self.import_contacts_fixture()
         self.assertFalse(Contact.objects.filter(pk=stale.pk).exists())
         self.assertTrue(Contact.objects.filter(pk=other.pk).exists())
+
+    def test_import_is_repeatable_and_creates_fmfi_only_people(self):
+        self.import_fixture()
+        self.import_fixture()
+        self.assertEqual(Person.objects.count(), 3)
+        horak = Person.objects.get(login="horak")
+        self.assertIsNone(horak.university_id)
+        self.assertEqual(horak.first_name, "Peter")
+        self.assertEqual(horak.last_name, "Horák")
+        self.assertEqual(horak.title_before, "doc. RNDr.")
+        self.assertEqual(horak.title_after, "PhD.")
+        self.assertEqual(Person.objects.get(login="kral").title_before, "prof.")
+
+    def test_cit_people_are_not_overwritten(self):
+        self.import_fixture()
+        self.person.refresh_from_db()
+        self.assertEqual(self.person.university_id, 1001)
+        self.assertEqual(self.person.first_name, "Jana")
+        self.assertEqual(self.person.last_name, "Nováková")
+        self.assertEqual(self.person.title_before, "")
+
+    def test_relations_are_created_only_for_fmfi_only_people(self):
+        self.import_fixture()
+        self.import_fixture()
+        self.assertEqual(Relation.objects.count(), 2)
+        self.assertFalse(Relation.objects.filter(person=self.person).exists())
+
+        horak = Relation.objects.get(person__login="horak")
+        self.assertIsNone(horak.cit_id)
+        self.assertEqual(horak.workplace, self.department)
+        self.assertEqual(horak.job_title_sk, "externý učiteľ")
+        self.assertEqual(horak.job_title_en, "external teacher")
+
+        kral = Relation.objects.get(person__login="kral")
+        self.assertEqual(kral.workplace, self.faculty)
+        self.assertEqual(kral.job_title_sk, "emeritný profesor")
+        self.assertEqual(kral.job_title_en, "professor emeritus")
+
+    def test_job_title_fallbacks(self):
+        cases = [
+            ({"PZ_naz": "doktorandi", "dce": "D"}, ("doktorand", "PhD student")),
+            (
+                {"PZ_naz": "doktorandi", "dce": "E"},
+                ("externý doktorand", "external PhD student"),
+            ),
+            ({"PZ_naz": "ostatní pracovníci", "dce": "E"}, ("", "")),
+            ({"funkc": "Tajomník pre IT"}, ("tajomník pre IT", "Tajomník pre IT")),
+        ]
+        for row, expected in cases:
+            with self.subTest(row=row):
+                self.assertEqual(fmfi._get_job_title(row), expected)
+
+    def test_contacts_are_imported_for_fmfi_only_people(self):
+        self.import_fixture()
+        horak = Person.objects.get(login="horak")
+        self.assertEqual(
+            {contact.value for contact in horak.contact_set.all()},
+            {"5678", "horak@example.test", "B - 456"},
+        )
+        self.assertFalse(Person.objects.get(login="kral").contact_set.exists())
+
+    def test_people_missing_from_sheet_are_removed_with_their_data(self):
+        cit_relation = Relation.objects.create(
+            cit_id=1, person=self.person, workplace=self.department
+        )
+        self.import_fixture()
+        rows = [row for row in self.read_fixture() if row["log"] != "horak"]
+        self.import_fixture(rows)
+        self.assertFalse(Person.objects.filter(login="horak").exists())
+        self.assertFalse(Contact.objects.filter(value="horak@example.test").exists())
+        fmfi_relations = Relation.objects.filter(cit_id__isnull=True)
+        self.assertEqual(
+            list(fmfi_relations.values_list("person__login", flat=True)), ["kral"]
+        )
+        self.assertTrue(Relation.objects.filter(pk=cit_relation.pk).exists())
+        self.assertTrue(Person.objects.filter(pk=self.person.pk).exists())
+
+    def test_fmfi_only_people_are_listed_under_faculty(self):
+        self.import_fixture()
+        response = self.client.get(reverse("index"))
+        logins = [person.login for person in response.context["page_obj"]]
+        self.assertIn("horak", logins)
+        self.assertIn("kral", logins)
+        self.assertNotIn("novak", logins)
+
+        response = self.client.get(reverse("profile", args=["horak"]))
+        self.assertContains(response, "Katedra aplikovanej informatiky")
+        self.assertContains(response, "externý učiteľ")
 
 
 class CandleImportTests(ImportTestCase):

@@ -119,7 +119,16 @@ def import_people(store_path: Path):
     with (store_path / "users.json").open() as f:
         users: dict[str, CIT_User] = json.load(f)
 
+    # People imported from FMFI before CIT knew them are taken over by CIT.
+    fmfi_only_ids = dict(
+        Person.objects.filter(university_id__isnull=True).values_list("login", "id")
+    )
+
     for user in users.values():
+        if person_id := fmfi_only_ids.get((user["login"] or "").strip()):
+            Relation.objects.filter(person_id=person_id, cit_id__isnull=True).delete()
+            Person.objects.filter(id=person_id).update(university_id=user["uoc"])
+
         Person.objects.update_or_create(
             university_id=user["uoc"],
             defaults={
@@ -345,7 +354,9 @@ def import_relations(store_path: Path):
         )
         present_ids.add(obj.id)
 
-    to_delete = Relation.objects.exclude(id__in=present_ids)
+    to_delete = Relation.objects.filter(cit_id__isnull=False).exclude(
+        id__in=present_ids
+    )
     if count := to_delete.count():
         logger.info(f"Deleting {count} orphaned Relation objects.")
         to_delete.delete()

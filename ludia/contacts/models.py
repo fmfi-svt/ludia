@@ -50,7 +50,10 @@ class LanguageChoices(models.TextChoices):
 
 class Person(models.Model):
     id: int
-    university_id = models.BigIntegerField(verbose_name="UOČ", unique=True)
+    # Missing for people known only from FMFI data.
+    university_id = models.BigIntegerField(
+        verbose_name="UOČ", unique=True, null=True, blank=True
+    )
     login = models.CharField(max_length=128, unique=True)
     orcid = models.CharField(max_length=128, blank=True)
     vupch_url = models.CharField(max_length=256, blank=True)
@@ -203,7 +206,8 @@ class Workplace(models.Model):
 
 class Relation(models.Model):
     id: int
-    cit_id = models.BigIntegerField(unique=True)
+    # Missing for relations imported from FMFI data.
+    cit_id = models.BigIntegerField(unique=True, null=True, blank=True)
     person = models.ForeignKey(Person, on_delete=models.CASCADE)
     person_id: int
     workplace = models.ForeignKey(Workplace, on_delete=models.CASCADE)
